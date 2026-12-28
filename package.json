@@ -1,0 +1,10 @@
+{
+  "name": "java-quest",
+  "version": "1.0.0",
+  "description": "A zero-backend interactive web app for learning Java fundamentals.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT"
+}

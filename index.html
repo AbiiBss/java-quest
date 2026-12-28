@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Java Quest — Interactive Java Fundamentals</title>
+    <meta
+      name="description"
+      content="Learn Java fundamentals with bite-sized lessons, syntax-highlighted examples, interactive exercises, XP, streaks, and weak-spot review."
+    />
+    <link rel="stylesheet" href="styles/main.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <button
+          id="menuToggle"
+          class="icon-btn mobile-only"
+          type="button"
+          aria-label="Toggle lesson menu"
+          aria-expanded="false"
+        >
+          &#9776;
+        </button>
+        <a href="#top" class="brand" id="brandHome">
+          <span class="brand-mark" aria-hidden="true">{}</span>
+          <span class="brand-name">Java Quest</span>
+        </a>
+      </div>
+
+      <div class="topbar-stats" aria-label="Learning progress">
+        <div class="stat-pill" title="Current level and total XP">
+          <span class="stat-label" id="levelLabel">LVL 1</span>
+          <span class="xp-bar" aria-hidden="true">
+            <span class="xp-fill" id="xpFill"></span>
+          </span>
+          <span class="stat-value" id="xpValue">0 XP</span>
+        </div>
+
+        <div class="stat-pill" title="Daily practice streak">
+          <span aria-hidden="true">&#128293;</span>
+          <span class="stat-value" id="streakValue">0d</span>
+        </div>
+
+        <button
+          id="weakSpotsBtn"
+          class="stat-pill action-pill"
+          type="button"
+          title="Review missed exercises"
+        >
+          <span>Weak Spots</span>
+          <span class="badge" id="weakCount">0</span>
+        </button>
+
+        <button
+          id="themeToggle"
+          class="icon-btn"
+          type="button"
+          aria-label="Toggle dark or light theme"
+          title="Toggle theme"
+        >
+          &#9788;
+        </button>
+      </div>
+    </header>
+
+    <div class="layout" id="top">
+      <aside class="sidebar" id="sidebar" aria-label="Lessons">
+        <div class="sidebar-header">
+          <h2>Lessons</h2>
+          <span class="muted" id="overallProgress">0 / 8</span>
+        </div>
+        <nav id="lessonList" class="lesson-list"></nav>
+        <div class="sidebar-footer">
+          <p class="shortcut-hint">Shortcuts: <kbd>1</kbd>-<kbd>4</kbd> answer, <kbd>Enter</kbd> next</p>
+          <button id="resetBtn" class="ghost-danger-btn" type="button">
+            Reset progress
+          </button>
+        </div>
+      </aside>
+
+      <main class="workspace" id="workspace" tabindex="-1"></main>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="js/core/app.js"></script>
+  </body>
+</html>
