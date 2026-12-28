@@ -1,15 +1,18 @@
 # Java Quest
 
-A zero-backend interactive web app for learning Java fundamentals. Built with pure HTML, CSS, and vanilla JavaScript (ES modules) — no build step, no frameworks, ready for GitHub Pages.
+A zero-backend interactive web app for learning Java fundamentals. Built with pure HTML, CSS, and vanilla JavaScript (ES modules) — no build step, no frameworks, tested with Node's built-in test runner, and deployed via GitHub Actions to GitHub Pages.
 
 ## Features
 
-- **8 Core Java Lessons** — concise theory, key takeaways, and copyable syntax-highlighted examples.
-- **24 Interactive Exercises** — predict output, spot the bug, and fill in the blank with instant explanations.
-- **Progress Tracking** — XP, levels, daily streaks, and lesson completion saved locally in `localStorage`.
-- **Weak Spots Review** — automatically queues missed exercises so you can retry and clear them.
-- **Dark & Light Themes** — clean, responsive UI with keyboard shortcuts (`1`-`4` to answer, `Enter` for next).
-- **Unit-Tested Core Logic** — pure modules tested with Node's built-in `node --test` runner.
+- **12 Core Java Lessons** — concise theory, key takeaways, and copyable syntax-highlighted examples.
+- **36 Interactive Exercises** — predict output, spot the bug, and fill in the blank with instant explanations.
+- **Bilingual EN / RU Toggle** — switch the entire interface and lessons between English and Russian.
+- **Timed Exam Mode** — 10 randomized questions with a 5-minute countdown, accuracy score, and breakdown by lesson.
+- **Progress, Achievements & Weak Spots** — XP, levels, daily streaks, 6 unlockable badges, and automatic weak-spot review saved in `localStorage`.
+- **Backup & Restore** — export or import your progress as JSON.
+- **Lesson Search & Keyboard Shortcuts** — filter lessons in the sidebar, press `1`–`4` to answer, `Enter` for next, and `Esc` to close modals.
+- **Dark & Light Themes** — clean, responsive UI.
+- **CI & GitHub Pages Workflow** — automated `node --test` checks and static deployment in `.github/workflows/ci-pages.yml`.
 
 ## Curriculum
 
@@ -23,6 +26,10 @@ A zero-backend interactive web app for learning Java fundamentals. Built with pu
 | 6 | Arrays | Zero indexing, `.length`, for-each loops |
 | 7 | Methods | Signatures, parameters, `void`, `return` |
 | 8 | OOP Basics | Classes, objects, constructors, `this` |
+| 9 | Strings & `StringBuilder` | Immutability, `.equals()`, `.substring()`, `.append()` |
+| 10 | Collections | `ArrayList`, `HashMap`, generics, wrapper types |
+| 11 | Exceptions | `try`, `catch`, `finally`, `NullPointerException` |
+| 12 | OOP Part 2 | Inheritance (`extends`), interfaces, `@Override`, polymorphism |
 
 ## Run Locally
 
@@ -50,26 +57,11 @@ node --test
 
 ## Deploy to GitHub Pages
 
-1. Push this repository to GitHub.
-2. Open **Settings → Pages**.
-3. Under **Build and deployment**, select **Deploy from a branch**, branch `main`, folder `/ (root)`.
-4. Save and wait ~1 minute for your live link.
-
-## Project Structure
-
-```text
-java-quest/
-├── index.html              # App shell
-├── styles/main.css         # Dark/light themes and responsive layout
-├── js/
-│   ├── data/lessons.js     # 8 lessons and 24 exercises
-│   └── core/
-│       ├── app.js          # DOM rendering and interaction wiring
-│       ├── highlighter.js  # HTML-safe Java syntax highlighter
-│       └── progress.js     # XP, levels, streaks, weak spots, storage
-└── tests/                  # Node built-in unit tests
-```
+1. Push this repository to GitHub on the `main` branch.
+2. Open **Settings → Pages → Build and deployment**.
+3. Set **Source** to **GitHub Actions**.
+4. The included workflow (`.github/workflows/ci-pages.yml`) automatically runs tests and deploys the site on every push to `main`.
 
 ## License
 
-[MIT](LICENSE)
+MIT

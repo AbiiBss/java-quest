@@ -4,10 +4,10 @@ import { LESSONS, getExerciseById } from '../js/data/lessons.js';
 
 const VALID_TYPES = new Set(['output', 'bug', 'fill']);
 
-test('curriculum has 8 unique lessons', () => {
-  assert.equal(LESSONS.length, 8);
+test('curriculum has 12 unique lessons', () => {
+  assert.equal(LESSONS.length, 12);
   const ids = new Set(LESSONS.map((l) => l.id));
-  assert.equal(ids.size, 8);
+  assert.equal(ids.size, 12);
 });
 
 test('every lesson has theory, example code, and 3 valid exercises', () => {

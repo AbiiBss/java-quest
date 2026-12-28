@@ -110,3 +110,50 @@ test('saveState and resetState persist changes to storage', () => {
   assert.equal(cleared.xp, 0);
   assert.equal(loadState(storage).xp, 0);
 });
+
+test('recordExamResult updates examsPassed and bestExamPct', async () => {
+  const { recordExamResult } = await import('../js/core/progress.js');
+  let state = createDefaultState();
+  state = recordExamResult(state, { score: 6, total: 10 });
+  assert.equal(state.examsPassed, 0);
+  assert.equal(state.bestExamPct, 60);
+
+  state = recordExamResult(state, { score: 8, total: 10 });
+  assert.equal(state.examsPassed, 1);
+  assert.equal(state.bestExamPct, 80);
+
+  state = recordExamResult(state, { score: 5, total: 10 });
+  assert.equal(state.examsPassed, 1);
+  assert.equal(state.bestExamPct, 80);
+});
+
+test('exportState and parseImportedState round-trip safely', async () => {
+  const { exportState, parseImportedState } = await import('../js/core/progress.js');
+  let state = createDefaultState();
+  state = recordAttempt(state, { exerciseId: 'hello-1', isCorrect: true, xp: 20, today: '2026-12-28' });
+  state.lang = 'ru';
+
+  const raw = exportState(state);
+  const parsed = parseImportedState(raw);
+  assert.ok(parsed);
+  assert.equal(parsed.xp, 20);
+  assert.equal(parsed.lang, 'ru');
+  assert.deepEqual(parsed.completedExercises, ['hello-1']);
+
+  assert.equal(parseImportedState('not-json'), null);
+  assert.equal(parseImportedState('[1,2,3]'), null);
+});
+
+test('computeAchievements unlocks badges based on progress', async () => {
+  const { computeAchievements } = await import('../js/core/progress.js');
+  const fakeLessons = [{ id: 'l1', exercises: [{ id: 'a' }] }];
+  let state = createDefaultState();
+  const initial = computeAchievements(state, fakeLessons);
+  assert.equal(initial.find((a) => a.id === 'first-step').unlocked, false);
+
+  state = recordAttempt(state, { exerciseId: 'a', isCorrect: true, xp: 20, today: '2026-12-28' });
+  const updated = computeAchievements(state, fakeLessons);
+  assert.equal(updated.find((a) => a.id === 'first-step').unlocked, true);
+  assert.equal(updated.find((a) => a.id === 'lesson-master').unlocked, true);
+  assert.equal(updated.find((a) => a.id === 'java-graduate').unlocked, true);
+});

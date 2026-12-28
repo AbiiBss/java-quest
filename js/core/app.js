@@ -1,52 +1,93 @@
-import { LESSONS, getExerciseById } from '../data/lessons.js';
+import { LESSONS, getAllExercises, getExerciseById } from '../data/lessons.js';
 import { highlightJava } from './highlighter.js';
+import { t, localizeLesson, localizeExercise } from './i18n.js';
+import {
+  EXAM_DEFAULT_COUNT,
+  EXAM_DEFAULT_SECONDS,
+  pickExamQuestions,
+  formatTimer,
+  summarizeExamResults,
+} from './exam.js';
 import {
   loadState,
   saveState,
   recordAttempt,
+  recordExamResult,
   getLevel,
   isLessonComplete,
   resetState,
+  exportState,
+  parseImportedState,
+  computeAchievements,
 } from './progress.js';
-
-const TYPE_LABELS = {
-  output: 'Predict Output',
-  bug: 'Spot the Bug',
-  fill: 'Fill the Blank',
-};
 
 const storage = typeof window !== 'undefined' ? window.localStorage : null;
 
 let progress = loadState(storage);
 let ui = {
-  mode: 'lesson', // 'lesson' | 'practice' | 'review'
+  mode: 'lesson', // 'lesson' | 'practice' | 'review' | 'exam-intro' | 'exam-run' | 'exam-result'
   lessonIndex: 0,
   exerciseIndex: 0,
   reviewIndex: 0,
   selectedOption: null,
   answered: false,
   lastWasCorrect: false,
+  searchQuery: '',
+  examQuestions: [],
+  examIndex: 0,
+  examAnswers: [],
+  examTimeLeft: EXAM_DEFAULT_SECONDS,
+  examTimerId: null,
+  examSummary: null,
 };
 
 const els = {
   workspace: document.getElementById('workspace'),
   lessonList: document.getElementById('lessonList'),
+  lessonSearch: document.getElementById('lessonSearch'),
+  sidebarTitle: document.getElementById('sidebarTitle'),
   overallProgress: document.getElementById('overallProgress'),
+  shortcutHint: document.getElementById('shortcutHint'),
   levelLabel: document.getElementById('levelLabel'),
   xpValue: document.getElementById('xpValue'),
   xpFill: document.getElementById('xpFill'),
   streakValue: document.getElementById('streakValue'),
   weakCount: document.getElementById('weakCount'),
   weakSpotsBtn: document.getElementById('weakSpotsBtn'),
+  weakSpotsLabel: document.getElementById('weakSpotsLabel'),
+  examBtn: document.getElementById('examBtn'),
+  examBtnLabel: document.getElementById('examBtnLabel'),
+  statsBtn: document.getElementById('statsBtn'),
+  statsBtnLabel: document.getElementById('statsBtnLabel'),
+  langToggle: document.getElementById('langToggle'),
   themeToggle: document.getElementById('themeToggle'),
   resetBtn: document.getElementById('resetBtn'),
   menuToggle: document.getElementById('menuToggle'),
   sidebar: document.getElementById('sidebar'),
   brandHome: document.getElementById('brandHome'),
   toast: document.getElementById('toast'),
+  statsModal: document.getElementById('statsModal'),
+  statsModalTitle: document.getElementById('statsModalTitle'),
+  statsModalBody: document.getElementById('statsModalBody'),
+  closeStatsBtn: document.getElementById('closeStatsBtn'),
+  statsDoneBtn: document.getElementById('statsDoneBtn'),
+  exportBtn: document.getElementById('exportBtn'),
+  importBtnLabel: document.getElementById('importBtnLabel'),
+  importInput: document.getElementById('importInput'),
 };
 
 let toastTimer = null;
+
+function getLang() {
+  return progress.lang === 'ru' ? 'ru' : 'en';
+}
+
+function getTypeLabel(type) {
+  const lang = getLang();
+  if (type === 'output') return t(lang, 'typeOutput');
+  if (type === 'bug') return t(lang, 'typeBug');
+  return t(lang, 'typeFill');
+}
 
 function showToast(message) {
   els.toast.textContent = message;
@@ -54,7 +95,7 @@ function showToast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     els.toast.classList.remove('is-visible');
-  }, 2000);
+  }, 2200);
 }
 
 function escapeText(value) {
@@ -68,6 +109,32 @@ function escapeText(value) {
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
   els.themeToggle.textContent = theme === 'dark' ? '\u2600' : '\u263E';
+  els.themeToggle.title = t(getLang(), 'themeToggleTitle');
+}
+
+function applyStaticLabels() {
+  const lang = getLang();
+  document.documentElement.setAttribute('lang', lang);
+  els.langToggle.textContent = lang.toUpperCase();
+  els.langToggle.title = t(lang, 'langToggleTitle');
+  els.sidebarTitle.textContent = t(lang, 'lessons');
+  els.lessonSearch.placeholder = t(lang, 'searchPlaceholder');
+  els.weakSpotsLabel.textContent = t(lang, 'weakSpots');
+  els.examBtnLabel.textContent = t(lang, 'exam');
+  els.statsBtnLabel.textContent = t(lang, 'stats');
+  els.shortcutHint.innerHTML = t(lang, 'shortcutHint');
+  els.resetBtn.textContent = t(lang, 'resetProgress');
+  els.statsModalTitle.textContent = t(lang, 'statsTitle');
+  els.statsDoneBtn.textContent = t(lang, 'statsClose');
+  els.exportBtn.textContent = t(lang, 'exportBtn');
+  els.importBtnLabel.textContent = t(lang, 'importBtn');
+}
+
+function stopExamTimer() {
+  if (ui.examTimerId !== null) {
+    clearInterval(ui.examTimerId);
+    ui.examTimerId = null;
+  }
 }
 
 function renderStats() {
@@ -80,40 +147,63 @@ function renderStats() {
   els.weakCount.textContent = String(progress.weakSpots.length);
   els.weakCount.classList.toggle('has-items', progress.weakSpots.length > 0);
   els.weakSpotsBtn.classList.toggle('is-active', ui.mode === 'review');
+  els.examBtn.classList.toggle(
+    'is-active',
+    ui.mode === 'exam-intro' || ui.mode === 'exam-run' || ui.mode === 'exam-result',
+  );
 }
 
 function renderSidebar() {
+  const lang = getLang();
   const doneSet = new Set(progress.completedExercises);
   let completedLessons = 0;
+  const q = ui.searchQuery.trim().toLowerCase();
 
-  els.lessonList.innerHTML = LESSONS.map((lesson, idx) => {
-    const lessonDoneCount = lesson.exercises.filter((ex) => doneSet.has(ex.id)).length;
-    const isDone = isLessonComplete(progress, lesson);
+  const items = LESSONS.map((rawLesson, idx) => {
+    const lesson = localizeLesson(rawLesson, lang);
+    const isDone = isLessonComplete(progress, rawLesson);
     if (isDone) completedLessons += 1;
-    const isActive = ui.mode !== 'review' && ui.lessonIndex === idx;
+    const lessonDoneCount = rawLesson.exercises.filter((ex) => doneSet.has(ex.id)).length;
+    const matches =
+      !q ||
+      lesson.title.toLowerCase().includes(q) ||
+      lesson.shortTitle.toLowerCase().includes(q) ||
+      rawLesson.title.toLowerCase().includes(q);
+    return { lesson, idx, isDone, lessonDoneCount, total: rawLesson.exercises.length, matches };
+  }).filter((item) => item.matches);
 
-    return `
-      <button
-        type="button"
-        class="lesson-item ${isActive ? 'is-active' : ''} ${isDone ? 'is-done' : ''}"
-        data-lesson-index="${idx}"
-      >
-        <span class="lesson-num">${isDone ? '\u2713' : idx + 1}</span>
-        <span class="lesson-title">${escapeText(lesson.shortTitle)}</span>
-        <span class="lesson-count">${lessonDoneCount}/${lesson.exercises.length}</span>
-      </button>
-    `;
-  }).join('');
+  if (items.length === 0) {
+    els.lessonList.innerHTML = `<div class="empty-search">${escapeText(t(lang, 'noLessonsMatch'))}</div>`;
+  } else {
+    els.lessonList.innerHTML = items
+      .map(({ lesson, idx, isDone, lessonDoneCount, total }) => {
+        const isLessonMode = ui.mode === 'lesson' || ui.mode === 'practice';
+        const isActive = isLessonMode && ui.lessonIndex === idx;
+        return `
+          <button
+            type="button"
+            class="lesson-item ${isActive ? 'is-active' : ''} ${isDone ? 'is-done' : ''}"
+            data-lesson-index="${idx}"
+          >
+            <span class="lesson-num">${isDone ? '\u2713' : idx + 1}</span>
+            <span class="lesson-title">${escapeText(lesson.shortTitle)}</span>
+            <span class="lesson-count">${lessonDoneCount}/${total}</span>
+          </button>
+        `;
+      })
+      .join('');
+  }
 
   els.overallProgress.textContent = `${completedLessons} / ${LESSONS.length}`;
 }
 
 function renderCodeBlock(code, caption = 'Java') {
+  const lang = getLang();
   return `
     <div class="code-block">
       <div class="code-header">
         <span>${escapeText(caption)}</span>
-        <button type="button" class="copy-btn" data-copy-code>Copy</button>
+        <button type="button" class="copy-btn" data-copy-code>${escapeText(t(lang, 'copy'))}</button>
       </div>
       <pre><code>${highlightJava(code)}</code></pre>
     </div>
@@ -121,18 +211,19 @@ function renderCodeBlock(code, caption = 'Java') {
 }
 
 function renderLessonView() {
-  const lesson = LESSONS[ui.lessonIndex];
+  const lang = getLang();
+  const lesson = localizeLesson(LESSONS[ui.lessonIndex], lang);
   const hasPrev = ui.lessonIndex > 0;
   const pointsHtml = lesson.keyPoints.map((pt) => `<li>${escapeText(pt)}</li>`).join('');
 
   els.workspace.innerHTML = `
     <div class="view-tabs" role="tablist">
-      <button type="button" class="tab-btn is-active" data-tab="lesson">Lesson</button>
-      <button type="button" class="tab-btn" data-tab="practice">Practice (${lesson.exercises.length})</button>
+      <button type="button" class="tab-btn is-active" data-tab="lesson">${escapeText(t(lang, 'tabLesson'))}</button>
+      <button type="button" class="tab-btn" data-tab="practice">${escapeText(t(lang, 'tabPractice'))} (${lesson.exercises.length})</button>
     </div>
 
     <article class="card">
-      <div class="eyebrow">Lesson ${ui.lessonIndex + 1} of ${LESSONS.length}</div>
+      <div class="eyebrow">${escapeText(t(lang, 'lessonOf', ui.lessonIndex + 1, LESSONS.length))}</div>
       <h1>${escapeText(lesson.title)}</h1>
       <p class="lead">${escapeText(lesson.summary)}</p>
       <ul class="key-points">${pointsHtml}</ul>
@@ -141,18 +232,19 @@ function renderLessonView() {
       <div class="actions-row">
         ${
           hasPrev
-            ? `<button type="button" class="secondary-btn" data-prev-lesson>Previous lesson</button>`
+            ? `<button type="button" class="secondary-btn" data-prev-lesson>${escapeText(t(lang, 'previousLesson'))}</button>`
             : `<span></span>`
         }
         <button type="button" class="primary-btn" data-start-practice>
-          Start practice &rarr;
+          ${escapeText(t(lang, 'startPractice'))}
         </button>
       </div>
     </article>
   `;
 }
 
-function renderExerciseCard({ lesson, exercise, dotsHtml, eyebrow, nextLabel, showTabs = true }) {
+function renderExerciseCard({ lesson, exercise, dotsHtml, eyebrow, nextLabel, showTabs = true, headerRightHtml = '' }) {
+  const lang = getLang();
   const optionsHtml = exercise.options
     .map((option, idx) => {
       let stateClass = '';
@@ -179,9 +271,16 @@ function renderExerciseCard({ lesson, exercise, dotsHtml, eyebrow, nextLabel, sh
 
   const feedbackHtml = ui.answered
     ? `
-      <div class="feedback ${ui.lastWasCorrect ? 'is-correct' : 'is-wrong'}" role="status">
-        <strong>${ui.lastWasCorrect ? 'Correct!' : 'Not quite.'}</strong>
-        <span>${escapeText(exercise.explanation)}</span>
+      <div class="feedback ${ui.lastWasCorrect ? 'is-ok' : 'is-bad'}">
+        <strong>${escapeText(ui.lastWasCorrect ? t(lang, 'correct') : t(lang, 'notQuite'))}</strong>
+        <p>${escapeText(exercise.explanation)}</p>
+        ${
+          ui.mode === 'review' && ui.lastWasCorrect
+            ? `<div class="feedback-note">${escapeText(t(lang, 'weakSpotCleared'))}</div>`
+            : !ui.lastWasCorrect
+              ? `<div class="feedback-note">${escapeText(t(lang, 'addedToWeakSpots'))}</div>`
+              : ''
+        }
       </div>
     `
     : '';
@@ -189,8 +288,8 @@ function renderExerciseCard({ lesson, exercise, dotsHtml, eyebrow, nextLabel, sh
   const tabsHtml = showTabs
     ? `
       <div class="view-tabs" role="tablist">
-        <button type="button" class="tab-btn" data-tab="lesson">Lesson</button>
-        <button type="button" class="tab-btn is-active" data-tab="practice">Practice (${lesson.exercises.length})</button>
+        <button type="button" class="tab-btn" data-tab="lesson">${escapeText(t(lang, 'tabLesson'))}</button>
+        <button type="button" class="tab-btn is-active" data-tab="practice">${escapeText(t(lang, 'tabPractice'))} (${lesson.exercises.length})</button>
       </div>
     `
     : '';
@@ -198,20 +297,26 @@ function renderExerciseCard({ lesson, exercise, dotsHtml, eyebrow, nextLabel, sh
   els.workspace.innerHTML = `
     ${tabsHtml}
     <article class="card">
-      ${dotsHtml}
-      <div class="eyebrow">${escapeText(eyebrow)} &middot; ${escapeText(TYPE_LABELS[exercise.type] || 'Challenge')} &middot; +${exercise.xp} XP</div>
-      <h1>${escapeText(exercise.prompt)}</h1>
-      ${renderCodeBlock(exercise.code, `${lesson.shortTitle}.java`)}
+      <div class="exam-header-row">
+        <div class="exercise-meta">
+          <span class="eyebrow">${escapeText(eyebrow)}</span>
+          <span class="type-chip">${escapeText(getTypeLabel(exercise.type))}</span>
+        </div>
+        ${headerRightHtml}
+      </div>
+      <div class="progress-dots">${dotsHtml}</div>
+      <h1 class="prompt-title">${escapeText(exercise.prompt)}</h1>
+      ${renderCodeBlock(exercise.code, 'Java')}
       <div class="options-grid">${optionsHtml}</div>
       ${feedbackHtml}
       <div class="actions-row">
-        <button type="button" class="secondary-btn" data-back-to-lesson>
-          ${showTabs ? 'Back to lesson' : 'Back to lessons'}
+        <button type="button" class="secondary-btn" data-back-btn>
+          ${escapeText(ui.mode === 'exam-run' ? t(lang, 'examExit') : ui.mode === 'review' ? t(lang, 'backToLessons') : t(lang, 'backToLesson'))}
         </button>
         ${
           ui.answered
-            ? `<button type="button" class="primary-btn" data-next-step>${escapeText(nextLabel)}</button>`
-            : `<span class="muted">Pick an option (keys 1-4)</span>`
+            ? `<button type="button" class="primary-btn" data-next-btn>${escapeText(nextLabel)}</button>`
+            : `<span></span>`
         }
       </div>
     </article>
@@ -219,266 +324,550 @@ function renderExerciseCard({ lesson, exercise, dotsHtml, eyebrow, nextLabel, sh
 }
 
 function renderPracticeView() {
-  const lesson = LESSONS[ui.lessonIndex];
-  const exercise = lesson.exercises[ui.exerciseIndex];
+  const lang = getLang();
+  const rawLesson = LESSONS[ui.lessonIndex];
+  const lesson = localizeLesson(rawLesson, lang);
+  const exercise = localizeExercise(rawLesson.exercises[ui.exerciseIndex], lang);
   const doneSet = new Set(progress.completedExercises);
 
-  const dotsHtml = `
-    <div class="progress-dots" aria-label="Exercise progress">
-      ${lesson.exercises
-        .map((ex, idx) => {
-          const classes = ['dot'];
-          if (idx === ui.exerciseIndex) classes.push('is-current');
-          if (doneSet.has(ex.id)) classes.push('is-done');
-          return `<span class="${classes.join(' ')}"></span>`;
-        })
-        .join('')}
-    </div>
-  `;
+  const dotsHtml = rawLesson.exercises
+    .map((ex, idx) => {
+      const cls = [
+        'dot',
+        idx === ui.exerciseIndex ? 'is-current' : '',
+        doneSet.has(ex.id) ? 'is-done' : '',
+      ].join(' ');
+      return `<span class="${cls}"></span>`;
+    })
+    .join('');
 
-  const isLastEx = ui.exerciseIndex >= lesson.exercises.length - 1;
+  const isLastEx = ui.exerciseIndex >= rawLesson.exercises.length - 1;
   const isLastLesson = ui.lessonIndex >= LESSONS.length - 1;
   const nextLabel = isLastEx
     ? isLastLesson
-      ? 'Finish course \u2713'
-      : 'Next lesson \u2192'
-    : 'Next exercise \u2192';
+      ? t(lang, 'finishCourse')
+      : t(lang, 'nextLesson')
+    : t(lang, 'nextQuestion');
 
   renderExerciseCard({
     lesson,
     exercise,
     dotsHtml,
-    eyebrow: `Exercise ${ui.exerciseIndex + 1} of ${lesson.exercises.length}`,
+    eyebrow: `${lesson.shortTitle} · ${t(lang, 'questionOf', ui.exerciseIndex + 1, rawLesson.exercises.length)}`,
     nextLabel,
-    showTabs: true,
   });
 }
 
 function renderReviewView() {
-  const queue = progress.weakSpots
-    .map((id) => getExerciseById(id))
-    .filter(Boolean);
-
-  if (queue.length === 0) {
+  const lang = getLang();
+  const ids = progress.weakSpots;
+  if (ids.length === 0) {
     els.workspace.innerHTML = `
       <article class="card empty-state">
-        <div class="emoji" aria-hidden="true">&#127881;</div>
-        <h1>No weak spots right now!</h1>
-        <p class="lead">Every exercise you missed has been cleared. Keep exploring the next Java lesson.</p>
-        <button type="button" class="primary-btn" data-back-to-lesson>Go to lessons</button>
+        <div class="eyebrow">${escapeText(t(lang, 'weakSpots'))}</div>
+        <h1>${escapeText(t(lang, 'noWeakSpotsTitle'))}</h1>
+        <p class="lead">${escapeText(t(lang, 'noWeakSpotsLead'))}</p>
+        <div class="actions-row">
+          <button type="button" class="secondary-btn" data-open-exam>${escapeText(t(lang, 'exam'))}</button>
+          <button type="button" class="primary-btn" data-back-btn>${escapeText(t(lang, 'backToLessons'))}</button>
+        </div>
       </article>
     `;
     return;
   }
 
-  if (ui.reviewIndex >= queue.length) {
+  if (ui.reviewIndex >= ids.length) {
     ui.reviewIndex = 0;
   }
+  const found = getExerciseById(ids[ui.reviewIndex]);
+  if (!found) return;
 
-  const current = queue[ui.reviewIndex];
-  const dotsHtml = `
-    <div class="progress-dots" aria-label="Weak spot queue">
-      ${queue
-        .map((_, idx) => `<span class="dot ${idx === ui.reviewIndex ? 'is-current' : ''}"></span>`)
-        .join('')}
-    </div>
-  `;
+  const lesson = localizeLesson(found.lesson, lang);
+  const exercise = localizeExercise(found.exercise, lang);
+  const dotsHtml = ids
+    .map((_, idx) => `<span class="dot ${idx === ui.reviewIndex ? 'is-current' : ''}"></span>`)
+    .join('');
 
   renderExerciseCard({
-    lesson: current.lesson,
-    exercise: current.exercise,
+    lesson,
+    exercise,
     dotsHtml,
-    eyebrow: `Weak Spot Review (${queue.length} left)`,
-    nextLabel: queue.length === 1 ? 'Done reviewing \u2713' : 'Next weak spot \u2192',
+    eyebrow: `${t(lang, 'weakSpots')} · ${lesson.shortTitle} (${ui.reviewIndex + 1}/${ids.length})`,
+    nextLabel: ids.length > 1 ? t(lang, 'nextWeakSpot') : t(lang, 'finishReview'),
     showTabs: false,
   });
 }
 
+function renderExamIntro() {
+  const lang = getLang();
+  els.workspace.innerHTML = `
+    <article class="card">
+      <div class="eyebrow">Java Quest</div>
+      <h1>${escapeText(t(lang, 'examTitle'))}</h1>
+      <p class="lead">${escapeText(t(lang, 'examLead'))}</p>
+      <div class="exam-summary-grid">
+        <div class="metric-card">
+          <div class="metric-value">${EXAM_DEFAULT_COUNT}</div>
+          <div class="metric-label">${escapeText(t(lang, 'statExercises'))}</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">${formatTimer(EXAM_DEFAULT_SECONDS)}</div>
+          <div class="metric-label">Timer</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">${progress.bestExamPct}%</div>
+          <div class="metric-label">Best</div>
+        </div>
+      </div>
+      <div class="actions-row">
+        <button type="button" class="secondary-btn" data-back-btn>${escapeText(t(lang, 'backToLessons'))}</button>
+        <button type="button" class="primary-btn" data-start-exam>${escapeText(t(lang, 'examStart'))}</button>
+      </div>
+    </article>
+  `;
+}
+
+function renderExamRun() {
+  const lang = getLang();
+  const item = ui.examQuestions[ui.examIndex];
+  if (!item) return finishExam();
+
+  const lesson = localizeLesson(item.lesson, lang);
+  const exercise = localizeExercise(item.exercise, lang);
+  const dotsHtml = ui.examQuestions
+    .map((_, idx) => {
+      const answered = ui.examAnswers[idx] !== undefined;
+      const cls = ['dot', idx === ui.examIndex ? 'is-current' : '', answered ? 'is-done' : ''].join(' ');
+      return `<span class="${cls}"></span>`;
+    })
+    .join('');
+
+  const urgentClass = ui.examTimeLeft <= 30 ? 'is-urgent' : '';
+  const timerHtml = `<span class="timer-pill ${urgentClass}" id="examTimer">\u23F1 ${formatTimer(ui.examTimeLeft)}</span>`;
+
+  renderExerciseCard({
+    lesson,
+    exercise,
+    dotsHtml,
+    eyebrow: `${t(lang, 'exam')} · ${t(lang, 'questionOf', ui.examIndex + 1, ui.examQuestions.length)}`,
+    nextLabel: ui.examIndex >= ui.examQuestions.length - 1 ? t(lang, 'examResultTitle') : t(lang, 'nextQuestion'),
+    showTabs: false,
+    headerRightHtml: timerHtml,
+  });
+}
+
+function renderExamResult() {
+  const lang = getLang();
+  const summary = ui.examSummary;
+  if (!summary) return renderExamIntro();
+
+  const breakdownHtml = summary.breakdown
+    .map((entry) => {
+      const locLesson = localizeLesson(entry.lesson, lang);
+      const pct = entry.total > 0 ? Math.round((entry.correct / entry.total) * 100) : 0;
+      return `
+        <div class="breakdown-row">
+          <span>${escapeText(locLesson.shortTitle)}</span>
+          <div class="breakdown-bar">
+            <div class="breakdown-fill ${pct < 50 ? 'is-low' : ''}" style="width: ${pct}%"></div>
+          </div>
+          <span>${entry.correct}/${entry.total}</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  els.workspace.innerHTML = `
+    <article class="card">
+      <div class="eyebrow">${escapeText(t(lang, 'exam'))}</div>
+      <h1>${escapeText(t(lang, 'examResultTitle'))}</h1>
+      <p class="lead">${escapeText(summary.missedIds.length === 0 ? t(lang, 'examPerfect') : t(lang, 'examWeakAdded', summary.missedIds.length))}</p>
+
+      <div class="exam-summary-grid">
+        <div class="metric-card">
+          <div class="metric-value">${summary.correct}/${summary.total}</div>
+          <div class="metric-label">${escapeText(t(lang, 'examScore', summary.correct, summary.total))}</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">${summary.accuracy}%</div>
+          <div class="metric-label">${escapeText(t(lang, 'examAccuracy', summary.accuracy))}</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-value">${progress.examsPassed}</div>
+          <div class="metric-label">${escapeText(t(lang, 'statExams'))}</div>
+        </div>
+      </div>
+
+      <h3>${escapeText(t(lang, 'examBreakdown'))}</h3>
+      <div class="breakdown-list">${breakdownHtml}</div>
+
+      <div class="actions-row">
+        <button type="button" class="secondary-btn" data-back-btn>${escapeText(t(lang, 'backToLessons'))}</button>
+        <button type="button" class="primary-btn" data-start-exam>${escapeText(t(lang, 'examRetry'))}</button>
+      </div>
+    </article>
+  `;
+}
+
 function render() {
+  applyStaticLabels();
   applyTheme(progress.theme);
   renderStats();
   renderSidebar();
 
-  if (ui.mode === 'review') {
-    renderReviewView();
-  } else if (ui.mode === 'practice') {
-    renderPracticeView();
-  } else {
-    renderLessonView();
-  }
+  if (ui.mode === 'lesson') renderLessonView();
+  else if (ui.mode === 'practice') renderPracticeView();
+  else if (ui.mode === 'review') renderReviewView();
+  else if (ui.mode === 'exam-intro') renderExamIntro();
+  else if (ui.mode === 'exam-run') renderExamRun();
+  else if (ui.mode === 'exam-result') renderExamResult();
 }
 
-function resetQuestionState() {
+function openStatsModal() {
+  const lang = getLang();
+  const completedLessons = LESSONS.filter((l) => isLessonComplete(progress, l)).length;
+  const totalExercises = LESSONS.reduce((sum, l) => sum + l.exercises.length, 0);
+  const achievements = computeAchievements(progress, LESSONS);
+
+  const achHtml = achievements
+    .map((ach) => {
+      const info = ach[lang] || ach.en;
+      return `
+        <div class="achievement-card ${ach.unlocked ? 'is-unlocked' : ''}">
+          <span class="achievement-icon" aria-hidden="true">${ach.icon}</span>
+          <div>
+            <div class="achievement-name">${escapeText(info.title)}</div>
+            <div class="achievement-desc">${escapeText(info.desc)}</div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  els.statsModalBody.innerHTML = `
+    <div class="stats-grid">
+      <div class="metric-card">
+        <div class="metric-value">${progress.xp}</div>
+        <div class="metric-label">${escapeText(t(lang, 'statXp'))}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value">${getLevel(progress.xp)}</div>
+        <div class="metric-label">${escapeText(t(lang, 'statLevel'))}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value">${progress.streak}d</div>
+        <div class="metric-label">${escapeText(t(lang, 'statStreak'))}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value">${progress.completedExercises.length}/${totalExercises}</div>
+        <div class="metric-label">${escapeText(t(lang, 'statExercises'))}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value">${completedLessons}/${LESSONS.length}</div>
+        <div class="metric-label">${escapeText(t(lang, 'statLessons'))}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-value">${progress.examsPassed}</div>
+        <div class="metric-label">${escapeText(t(lang, 'statExams'))}</div>
+      </div>
+    </div>
+    <h3 class="achievements-title">${escapeText(t(lang, 'achievementsTitle'))}</h3>
+    <div class="achievement-grid">${achHtml}</div>
+  `;
+
+  els.statsModal.hidden = false;
+  els.statsModal.setAttribute('aria-hidden', 'false');
+}
+
+function closeStatsModal() {
+  els.statsModal.hidden = true;
+  els.statsModal.setAttribute('aria-hidden', 'true');
+}
+
+function resetAnswerState() {
   ui.selectedOption = null;
   ui.answered = false;
   ui.lastWasCorrect = false;
 }
 
-function getActiveExerciseContext() {
-  if (ui.mode === 'review') {
-    const queue = progress.weakSpots.map((id) => getExerciseById(id)).filter(Boolean);
-    return queue[ui.reviewIndex] || null;
-  }
+function startExam() {
+  stopExamTimer();
+  ui.examQuestions = pickExamQuestions(getAllExercises(), EXAM_DEFAULT_COUNT);
+  ui.examIndex = 0;
+  ui.examAnswers = [];
+  ui.examTimeLeft = EXAM_DEFAULT_SECONDS;
+  ui.examSummary = null;
+  ui.mode = 'exam-run';
+  resetAnswerState();
+  render();
+
+  ui.examTimerId = setInterval(() => {
+    ui.examTimeLeft -= 1;
+    const timerEl = document.getElementById('examTimer');
+    if (timerEl) {
+      timerEl.textContent = `\u23F1 ${formatTimer(ui.examTimeLeft)}`;
+      timerEl.classList.toggle('is-urgent', ui.examTimeLeft <= 30);
+    }
+    if (ui.examTimeLeft <= 0) {
+      showToast(t(getLang(), 'examTimeUp'));
+      finishExam();
+    }
+  }, 1000);
+}
+
+function finishExam() {
+  stopExamTimer();
+  const summary = summarizeExamResults(ui.examQuestions, ui.examAnswers);
+  ui.examSummary = summary;
+  progress = recordExamResult(progress, { score: summary.correct, total: summary.total });
+  saveState(progress, storage);
+  ui.mode = 'exam-result';
+  resetAnswerState();
+  render();
+}
+
+function getCurrentExercise() {
   if (ui.mode === 'practice') {
-    const lesson = LESSONS[ui.lessonIndex];
-    const exercise = lesson.exercises[ui.exerciseIndex];
-    return { lesson, exercise };
+    return LESSONS[ui.lessonIndex]?.exercises[ui.exerciseIndex] ?? null;
+  }
+  if (ui.mode === 'review') {
+    const id = progress.weakSpots[ui.reviewIndex];
+    return id ? getExerciseById(id)?.exercise ?? null : null;
+  }
+  if (ui.mode === 'exam-run') {
+    return ui.examQuestions[ui.examIndex]?.exercise ?? null;
   }
   return null;
 }
 
-function handleAnswer(optionIndex) {
+function selectAnswer(optionIndex) {
   if (ui.answered) return;
-  const ctx = getActiveExerciseContext();
-  if (!ctx) return;
+  const exercise = getCurrentExercise();
+  if (!exercise || optionIndex < 0 || optionIndex >= exercise.options.length) return;
 
-  const isCorrect = optionIndex === ctx.exercise.answerIndex;
+  const isCorrect = optionIndex === exercise.answerIndex;
   const prevXp = progress.xp;
-
   progress = recordAttempt(progress, {
-    exerciseId: ctx.exercise.id,
+    exerciseId: exercise.id,
     isCorrect,
-    xp: ctx.exercise.xp,
+    xp: exercise.xp,
   });
   saveState(progress, storage);
+
+  if (ui.mode === 'exam-run') {
+    ui.examAnswers[ui.examIndex] = optionIndex;
+  }
 
   ui.selectedOption = optionIndex;
   ui.answered = true;
   ui.lastWasCorrect = isCorrect;
 
   if (isCorrect && progress.xp > prevXp) {
-    showToast(`+${progress.xp - prevXp} XP earned!`);
+    showToast(t(getLang(), 'xpGained', progress.xp - prevXp));
   }
-
   render();
 }
 
-function handleNextStep() {
-  if (ui.mode === 'review') {
-    resetQuestionState();
-    const remaining = progress.weakSpots.filter((id) => Boolean(getExerciseById(id)));
-    if (remaining.length === 0) {
-      ui.mode = 'lesson';
-      showToast('All weak spots cleared!');
-    } else if (ui.reviewIndex >= remaining.length) {
-      ui.reviewIndex = 0;
-    }
-    render();
-    return;
-  }
-
+function goNext() {
   if (ui.mode === 'practice') {
     const lesson = LESSONS[ui.lessonIndex];
-    resetQuestionState();
     if (ui.exerciseIndex < lesson.exercises.length - 1) {
       ui.exerciseIndex += 1;
     } else if (ui.lessonIndex < LESSONS.length - 1) {
       ui.lessonIndex += 1;
       ui.exerciseIndex = 0;
       ui.mode = 'lesson';
-      showToast(`Unlocked ${LESSONS[ui.lessonIndex].shortTitle}`);
     } else {
-      ui.mode = 'lesson';
-      showToast('Course complete! Great work!');
+      ui.mode = 'exam-intro';
     }
+    resetAnswerState();
     render();
+  } else if (ui.mode === 'review') {
+    if (progress.weakSpots.length === 0) {
+      ui.mode = 'lesson';
+    } else if (!ui.lastWasCorrect) {
+      ui.reviewIndex = (ui.reviewIndex + 1) % progress.weakSpots.length;
+    } else if (ui.reviewIndex >= progress.weakSpots.length) {
+      ui.reviewIndex = 0;
+    }
+    resetAnswerState();
+    render();
+  } else if (ui.mode === 'exam-run') {
+    if (ui.examIndex < ui.examQuestions.length - 1) {
+      ui.examIndex += 1;
+      resetAnswerState();
+      render();
+    } else {
+      finishExam();
+    }
   }
-}
-
-function closeMobileMenu() {
-  els.sidebar.classList.remove('is-open');
-  els.menuToggle.setAttribute('aria-expanded', 'false');
 }
 
 // Event delegation
-els.lessonList.addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-lesson-index]');
+els.lessonList.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-lesson-index]');
   if (!btn) return;
+  stopExamTimer();
   ui.lessonIndex = Number(btn.dataset.lessonIndex);
   ui.exerciseIndex = 0;
   ui.mode = 'lesson';
-  resetQuestionState();
-  closeMobileMenu();
+  resetAnswerState();
+  els.sidebar.classList.remove('is-open');
+  els.menuToggle.setAttribute('aria-expanded', 'false');
   render();
 });
 
-els.workspace.addEventListener('click', async (e) => {
-  if (e.target.closest('[data-copy-code]')) {
-    const codeEl = e.target.closest('.code-block')?.querySelector('code');
-    if (codeEl && navigator.clipboard) {
-      await navigator.clipboard.writeText(codeEl.textContent || '');
-      showToast('Code copied');
+els.lessonSearch.addEventListener('input', (event) => {
+  ui.searchQuery = event.target.value;
+  renderSidebar();
+});
+
+els.workspace.addEventListener('click', async (event) => {
+  const target = event.target;
+
+  const copyBtn = target.closest('[data-copy-code]');
+  if (copyBtn) {
+    const code = copyBtn.closest('.code-block')?.querySelector('code')?.textContent ?? '';
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast(t(getLang(), 'copied'));
+    } catch {
+      showToast(t(getLang(), 'copyFailed'));
     }
     return;
   }
 
-  const tabBtn = e.target.closest('[data-tab]');
+  const tabBtn = target.closest('[data-tab]');
   if (tabBtn) {
     ui.mode = tabBtn.dataset.tab;
     ui.exerciseIndex = 0;
-    resetQuestionState();
+    resetAnswerState();
     render();
     return;
   }
 
-  if (e.target.closest('[data-start-practice]')) {
+  if (target.closest('[data-prev-lesson]')) {
+    if (ui.lessonIndex > 0) {
+      ui.lessonIndex -= 1;
+      ui.mode = 'lesson';
+      resetAnswerState();
+      render();
+    }
+    return;
+  }
+
+  if (target.closest('[data-start-practice]')) {
     ui.mode = 'practice';
     ui.exerciseIndex = 0;
-    resetQuestionState();
+    resetAnswerState();
     render();
     return;
   }
 
-  if (e.target.closest('[data-prev-lesson]')) {
-    ui.lessonIndex = Math.max(0, ui.lessonIndex - 1);
-    ui.mode = 'lesson';
-    resetQuestionState();
-    render();
+  if (target.closest('[data-start-exam]') || target.closest('[data-open-exam]')) {
+    startExam();
     return;
   }
 
-  if (e.target.closest('[data-back-to-lesson]')) {
-    ui.mode = 'lesson';
-    resetQuestionState();
-    render();
-    return;
-  }
-
-  const optionBtn = e.target.closest('[data-option-index]');
+  const optionBtn = target.closest('[data-option-index]');
   if (optionBtn) {
-    handleAnswer(Number(optionBtn.dataset.optionIndex));
+    selectAnswer(Number(optionBtn.dataset.optionIndex));
     return;
   }
 
-  if (e.target.closest('[data-next-step]')) {
-    handleNextStep();
+  if (target.closest('[data-next-btn]')) {
+    goNext();
+    return;
+  }
+
+  if (target.closest('[data-back-btn]')) {
+    stopExamTimer();
+    ui.mode = 'lesson';
+    resetAnswerState();
+    render();
   }
 });
 
 els.weakSpotsBtn.addEventListener('click', () => {
-  ui.mode = ui.mode === 'review' ? 'lesson' : 'review';
+  stopExamTimer();
+  ui.mode = 'review';
   ui.reviewIndex = 0;
-  resetQuestionState();
-  closeMobileMenu();
+  resetAnswerState();
+  render();
+});
+
+els.examBtn.addEventListener('click', () => {
+  stopExamTimer();
+  ui.mode = 'exam-intro';
+  resetAnswerState();
+  render();
+});
+
+els.statsBtn.addEventListener('click', openStatsModal);
+els.closeStatsBtn.addEventListener('click', closeStatsModal);
+els.statsDoneBtn.addEventListener('click', closeStatsModal);
+els.statsModal.addEventListener('click', (event) => {
+  if (event.target === els.statsModal) closeStatsModal();
+});
+
+els.exportBtn.addEventListener('click', () => {
+  const blob = new Blob([exportState(progress)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'java-quest-progress.json';
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast(t(getLang(), 'exportedToast'));
+});
+
+els.importInput.addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const imported = parseImportedState(text);
+    if (!imported) {
+      showToast(t(getLang(), 'importFailedToast'));
+      return;
+    }
+    progress = imported;
+    saveState(progress, storage);
+    render();
+    openStatsModal();
+    showToast(t(getLang(), 'importedToast'));
+  } catch {
+    showToast(t(getLang(), 'importFailedToast'));
+  } finally {
+    els.importInput.value = '';
+  }
+});
+
+els.langToggle.addEventListener('click', () => {
+  progress = { ...progress, lang: getLang() === 'en' ? 'ru' : 'en' };
+  saveState(progress, storage);
   render();
 });
 
 els.themeToggle.addEventListener('click', () => {
   progress = { ...progress, theme: progress.theme === 'dark' ? 'light' : 'dark' };
   saveState(progress, storage);
-  render();
+  applyTheme(progress.theme);
 });
 
 els.resetBtn.addEventListener('click', () => {
-  if (!window.confirm('Reset all XP, streak, completed lessons, and weak spots?')) return;
-  const currentTheme = progress.theme;
-  progress = { ...resetState(storage), theme: currentTheme };
+  if (!window.confirm(t(getLang(), 'resetConfirm'))) return;
+  stopExamTimer();
+  const prevLang = getLang();
+  const prevTheme = progress.theme;
+  progress = { ...resetState(storage), lang: prevLang, theme: prevTheme };
   saveState(progress, storage);
+  ui.mode = 'lesson';
   ui.lessonIndex = 0;
   ui.exerciseIndex = 0;
-  ui.mode = 'lesson';
-  resetQuestionState();
-  showToast('Progress reset');
+  ui.reviewIndex = 0;
+  resetAnswerState();
+  showToast(t(getLang(), 'resetToast'));
   render();
 });
 
@@ -487,22 +876,29 @@ els.menuToggle.addEventListener('click', () => {
   els.menuToggle.setAttribute('aria-expanded', String(open));
 });
 
-els.brandHome.addEventListener('click', (e) => {
-  e.preventDefault();
+els.brandHome.addEventListener('click', (event) => {
+  event.preventDefault();
+  stopExamTimer();
   ui.mode = 'lesson';
-  resetQuestionState();
+  ui.lessonIndex = 0;
+  resetAnswerState();
   render();
 });
 
-document.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-  if (ui.mode !== 'practice' && ui.mode !== 'review') return;
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !els.statsModal.hidden) {
+    closeStatsModal();
+    return;
+  }
+  if (!els.statsModal.hidden) return;
+  if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') return;
 
-  if (!ui.answered && ['1', '2', '3', '4'].includes(e.key)) {
-    handleAnswer(Number(e.key) - 1);
-  } else if (ui.answered && e.key === 'Enter') {
-    e.preventDefault();
-    handleNextStep();
+  if (ui.mode === 'practice' || ui.mode === 'review' || ui.mode === 'exam-run') {
+    if (!ui.answered && event.key >= '1' && event.key <= '4') {
+      selectAnswer(Number(event.key) - 1);
+    } else if (ui.answered && event.key === 'Enter') {
+      goNext();
+    }
   }
 });
 

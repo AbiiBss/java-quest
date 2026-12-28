@@ -9,9 +9,11 @@ const JAVA_KEYWORDS = new Set([
 ]);
 
 const JAVA_TYPES = new Set([
-  'String', 'Object', 'System', 'Integer', 'Double', 'Boolean', 'Character',
-  'Long', 'Float', 'Math', 'List', 'ArrayList', 'Map', 'HashMap', 'Set',
-  'HashSet', 'Scanner', 'Arrays', 'Main', 'Dog', 'Counter', 'User',
+  'String', 'StringBuilder', 'Object', 'System', 'Integer', 'Double', 'Boolean',
+  'Character', 'Long', 'Float', 'Math', 'List', 'ArrayList', 'Map', 'HashMap',
+  'Set', 'HashSet', 'Scanner', 'Arrays', 'Exception', 'ArithmeticException',
+  'NullPointerException', 'IllegalArgumentException', 'Main', 'Dog', 'Cat',
+  'Animal', 'Bird', 'Swimmer', 'Duck', 'Counter', 'User',
 ]);
 
 const TOKEN_PATTERN =

@@ -541,7 +541,303 @@ System.out.println(c.value);`,
       },
     ],
   },
+  {
+    id: 'strings',
+    title: 'Strings & StringBuilder',
+    shortTitle: 'Strings',
+    summary:
+      'Strings in Java are immutable: every modification returns a new String object. For repeated edits inside loops, StringBuilder is much faster.',
+    keyPoints: [
+      'Always compare String contents with .equals(), not == (which compares references).',
+      'Useful methods: .length(), .toUpperCase(), .substring(start, end), and .trim().',
+      'Use StringBuilder and .append() when building strings step by step.',
+    ],
+    example: {
+      caption: 'Common String methods and StringBuilder',
+      code: `String word = "  java  ".trim().toUpperCase(); // "JAVA"
+boolean same = word.equals("JAVA");          // true
+
+StringBuilder sb = new StringBuilder();
+sb.append("Hi").append(", ").append(word);
+System.out.println(sb.toString());`,
+    },
+    exercises: [
+      {
+        id: 'str-1',
+        type: 'output',
+        xp: 25,
+        prompt: 'What does this code print?',
+        code: `String s = "JavaQuest";
+System.out.println(s.substring(0, 4));`,
+        options: ['Java', 'JavaQ', 'avaQ', 'Quest'],
+        answerIndex: 0,
+        explanation:
+          'substring(start, end) includes the start index (0) and excludes the end index (4), returning "Java".',
+      },
+      {
+        id: 'str-2',
+        type: 'bug',
+        xp: 25,
+        prompt: 'What is the subtle bug in this String comparison?',
+        code: `String a = new String("ok");
+String b = new String("ok");
+if (a == b) {
+    System.out.println("Match");
+}`,
+        options: [
+          'String cannot be created with new',
+          '== compares object references; use a.equals(b) to compare text',
+          'if statements require a semicolon',
+          'Both variables must be declared final',
+        ],
+        answerIndex: 1,
+        explanation:
+          'a and b are two separate String objects, so a == b is false. Always use .equals() for String content.',
+      },
+      {
+        id: 'str-3',
+        type: 'fill',
+        xp: 25,
+        prompt: 'Fill in the class used for efficient mutable text building.',
+        code: `___ sb = new StringBuilder();
+sb.append("Hello");
+sb.append("!");`,
+        options: ['String', 'CharList', 'StringBuilder', 'TextBuffer'],
+        answerIndex: 2,
+        explanation:
+          'StringBuilder lets you append and edit characters without creating a new String every time.',
+      },
+    ],
+  },
+  {
+    id: 'collections',
+    title: 'Collections: ArrayList & HashMap',
+    shortTitle: 'Collections',
+    summary:
+      'Unlike fixed-size arrays, collections grow dynamically. Use ArrayList for ordered lists and HashMap for fast key-value lookups.',
+    keyPoints: [
+      'ArrayList uses .add(), .get(i), .size(), and .remove(i).',
+      'HashMap stores key-value pairs using .put(key, value) and .get(key).',
+      'Generics use wrapper types (Integer, Double, Boolean) instead of primitives.',
+    ],
+    example: {
+      caption: 'Dynamic list and key-value map',
+      code: `ArrayList<String> langs = new ArrayList<>();
+langs.add("Java");
+langs.add("Kotlin");
+System.out.println(langs.size()); // 2
+
+HashMap<String, Integer> scores = new HashMap<>();
+scores.put("Alex", 95);
+System.out.println(scores.get("Alex")); // 95`,
+    },
+    exercises: [
+      {
+        id: 'col-1',
+        type: 'fill',
+        xp: 25,
+        prompt: 'Fill in the generic type required for an ArrayList of whole numbers.',
+        code: `ArrayList<___> nums = new ArrayList<>();
+nums.add(10);`,
+        options: ['int', 'Integer', 'num', 'number'],
+        answerIndex: 1,
+        explanation:
+          'Java generics only accept reference types, so use the wrapper class Integer instead of primitive int.',
+      },
+      {
+        id: 'col-2',
+        type: 'output',
+        xp: 25,
+        prompt: 'What gets printed?',
+        code: `HashMap<String, Integer> map = new HashMap<>();
+map.put("xp", 40);
+map.put("xp", 90);
+System.out.println(map.get("xp"));`,
+        options: ['40', '90', '130', 'null'],
+        answerIndex: 1,
+        explanation:
+          'Calling put() with an existing key replaces its previous value, so "xp" becomes 90.',
+      },
+      {
+        id: 'col-3',
+        type: 'bug',
+        xp: 25,
+        prompt: 'Why will this line fail to compile?',
+        code: `ArrayList<String> items = new ArrayList<>();
+items.add("Book");
+System.out.println(items.length);`,
+        options: [
+          'ArrayList cannot hold Strings',
+          'ArrayList uses .size(), not .length',
+          'items.add() requires an index',
+          'new ArrayList<>() must include a number',
+        ],
+        answerIndex: 1,
+        explanation:
+          'Arrays use the .length field, Strings use .length(), and collections like ArrayList use .size().',
+      },
+    ],
+  },
+  {
+    id: 'exceptions',
+    title: 'Exceptions: try, catch & finally',
+    shortTitle: 'Exceptions',
+    summary:
+      'Exceptions signal unexpected runtime problems like dividing by zero or accessing a missing index. Handling them keeps your app from crashing.',
+    keyPoints: [
+      'Wrap risky code in a try block and handle errors in catch (Exception e).',
+      'The finally block runs whether an exception happened or not.',
+      'Throw your own errors with throw new IllegalArgumentException("...").',
+    ],
+    example: {
+      caption: 'Catching division by zero safely',
+      code: `try {
+    int result = 10 / 0;
+    System.out.println(result);
+} catch (ArithmeticException e) {
+    System.out.println("Cannot divide by zero");
+} finally {
+    System.out.println("Done");
+}`,
+    },
+    exercises: [
+      {
+        id: 'exc-1',
+        type: 'output',
+        xp: 25,
+        prompt: 'What does this code print?',
+        code: `try {
+    int x = 5 / 0;
+    System.out.println("A");
+} catch (ArithmeticException e) {
+    System.out.println("B");
+} finally {
+    System.out.println("C");
+}`,
+        options: ['A then C', 'B only', 'B then C', 'A, B, C'],
+        answerIndex: 2,
+        explanation:
+          '5 / 0 throws immediately, skipping "A". catch prints "B", and finally always prints "C".',
+      },
+      {
+        id: 'exc-2',
+        type: 'fill',
+        xp: 25,
+        prompt: 'Fill in the block that always runs after try/catch.',
+        code: `try {
+    riskyTask();
+} catch (Exception e) {
+    handle(e);
+} ___ {
+    cleanup();
+}`,
+        options: ['always', 'after', 'finally', 'ensure'],
+        answerIndex: 2,
+        explanation:
+          'The finally block executes regardless of whether an exception was thrown or caught.',
+      },
+      {
+        id: 'exc-3',
+        type: 'bug',
+        xp: 25,
+        prompt: 'What happens if you dereference a null String?',
+        code: `String user = null;
+System.out.println(user.length());`,
+        options: [
+          'It prints 0',
+          'It prints null',
+          'It throws NullPointerException at runtime',
+          'It will not compile',
+        ],
+        answerIndex: 2,
+        explanation:
+          'Calling any method on a null reference throws a NullPointerException at runtime.',
+      },
+    ],
+  },
+  {
+    id: 'oop-part-2',
+    title: 'OOP Part 2: Inheritance & Interfaces',
+    shortTitle: 'Inheritance',
+    summary:
+      'Inheritance lets a class reuse and customize behavior from a parent class, while interfaces define contracts that classes promise to implement.',
+    keyPoints: [
+      'Use extends for class inheritance (a class can extend only one parent).',
+      'Use implements for interfaces (a class can implement multiple interfaces).',
+      'Add @Override when replacing a parent method so the compiler checks your signature.',
+    ],
+    example: {
+      caption: 'Extending a class and overriding a method',
+      code: `class Animal {
+    String speak() {
+        return "...";
+    }
+}
+
+class Cat extends Animal {
+    @Override
+    String speak() {
+        return "Meow";
+    }
+}`,
+    },
+    exercises: [
+      {
+        id: 'oop2-1',
+        type: 'fill',
+        xp: 25,
+        prompt: 'Fill in the keyword used to inherit from a parent class.',
+        code: `class Dog ___ Animal {
+    void bark() {}
+}`,
+        options: ['inherits', 'implements', 'extends', 'uses'],
+        answerIndex: 2,
+        explanation:
+          'In Java, classes inherit from another class with extends and adopt an interface with implements.',
+      },
+      {
+        id: 'oop2-2',
+        type: 'output',
+        xp: 25,
+        prompt: 'What does this polymorphic call print?',
+        code: `Animal pet = new Cat();
+System.out.println(pet.speak());`,
+        options: ['...', 'Meow', 'Animal', 'Compile error'],
+        answerIndex: 1,
+        explanation:
+          'Java calls the overridden method of the actual object type (Cat) at runtime, printing "Meow".',
+      },
+      {
+        id: 'oop2-3',
+        type: 'bug',
+        xp: 25,
+        prompt: 'Why is this class declaration invalid in Java?',
+        code: `class Duck extends Bird, Swimmer {
+    // ...
+}`,
+        options: [
+          'Classes cannot have empty bodies',
+          'A Java class cannot extend multiple classes; use interfaces instead',
+          'Class names must start with a lowercase letter',
+          'extends must be replaced with super',
+        ],
+        answerIndex: 1,
+        explanation:
+          'Java does not support multiple class inheritance. Instead, extend one class and implement interfaces.',
+      },
+    ],
+  },
 ];
+
+export function getAllExercises() {
+  const all = [];
+  for (const lesson of LESSONS) {
+    for (const exercise of lesson.exercises) {
+      all.push({ lesson, exercise });
+    }
+  }
+  return all;
+}
 
 export function getExerciseById(exerciseId) {
   for (const lesson of LESSONS) {
