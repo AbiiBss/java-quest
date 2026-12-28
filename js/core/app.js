@@ -8,6 +8,19 @@ import {
   formatTimer,
   summarizeExamResults,
 } from './exam.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import {
+  isCloudConfigured,
+  loadSession,
+  saveSession,
+  clearSession,
+  signUp,
+  signIn,
+  signOut,
+  fetchUserProgress,
+  pushUserProgress,
+  mergeProgressStates,
+} from './cloud.js';
 import {
   loadState,
   saveState,
@@ -21,9 +34,12 @@ import {
   computeAchievements,
 } from './progress.js';
 
+const cloudConfig = { url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY };
 const storage = typeof window !== 'undefined' ? window.localStorage : null;
 
 let progress = loadState(storage);
+let session = loadSession(storage);
+let syncTimerId = null;
 let ui = {
   mode: 'lesson', // 'lesson' | 'practice' | 'review' | 'exam-intro' | 'exam-run' | 'exam-result'
   lessonIndex: 0,
@@ -39,6 +55,11 @@ let ui = {
   examTimeLeft: EXAM_DEFAULT_SECONDS,
   examTimerId: null,
   examSummary: null,
+  authTab: 'login', // 'login' | 'register'
+  authError: '',
+  authNotice: '',
+  authBusy: false,
+  syncState: 'idle', // 'idle' | 'syncing' | 'ok' | 'error'
 };
 
 const els = {
@@ -74,7 +95,75 @@ const els = {
   exportBtn: document.getElementById('exportBtn'),
   importBtnLabel: document.getElementById('importBtnLabel'),
   importInput: document.getElementById('importInput'),
+  accountBtn: document.getElementById('accountBtn'),
+  accountBtnLabel: document.getElementById('accountBtnLabel'),
+  accountDot: document.getElementById('accountDot'),
+  authModal: document.getElementById('authModal'),
+  authModalTitle: document.getElementById('authModalTitle'),
+  authModalBody: document.getElementById('authModalBody'),
+  closeAuthBtn: document.getElementById('closeAuthBtn'),
 };
+
+function persistProgress() {
+  saveState(progress, storage);
+  scheduleCloudSync();
+}
+
+function scheduleCloudSync() {
+  if (!session || !isCloudConfigured(cloudConfig)) return;
+  clearTimeout(syncTimerId);
+  ui.syncState = 'syncing';
+  syncTimerId = setTimeout(async () => {
+    try {
+      await pushUserProgress(cloudConfig, session, progress);
+      ui.syncState = 'ok';
+    } catch (err) {
+      ui.syncState = 'error';
+      if (err && err.status === 401) {
+        session = null;
+        clearSession(storage);
+        renderAccountButton();
+      }
+    }
+    if (!els.authModal.hidden) {
+      renderAuthModalBody();
+    }
+  }, 500);
+}
+
+async function syncFromCloudAndMerge() {
+  if (!session || !isCloudConfigured(cloudConfig)) return;
+  ui.syncState = 'syncing';
+  if (!els.authModal.hidden) renderAuthModalBody();
+  try {
+    const cloudState = await fetchUserProgress(cloudConfig, session);
+    progress = mergeProgressStates(progress, cloudState);
+    saveState(progress, storage);
+    await pushUserProgress(cloudConfig, session, progress);
+    ui.syncState = 'ok';
+    render();
+  } catch (err) {
+    ui.syncState = 'error';
+    if (err && err.status === 401) {
+      session = null;
+      clearSession(storage);
+      renderAccountButton();
+    }
+  }
+  if (!els.authModal.hidden) renderAuthModalBody();
+}
+
+function renderAccountButton() {
+  const lang = getLang();
+  const isSignedIn = Boolean(session?.user?.email);
+  els.accountDot.classList.toggle('is-online', isSignedIn);
+  if (isSignedIn) {
+    const shortName = session.user.email.split('@')[0];
+    els.accountBtnLabel.textContent = shortName.length > 12 ? `${shortName.slice(0, 12)}…` : shortName;
+  } else {
+    els.accountBtnLabel.textContent = t(lang, 'accountSignIn');
+  }
+}
 
 let toastTimer = null;
 
@@ -128,6 +217,8 @@ function applyStaticLabels() {
   els.statsDoneBtn.textContent = t(lang, 'statsClose');
   els.exportBtn.textContent = t(lang, 'exportBtn');
   els.importBtnLabel.textContent = t(lang, 'importBtn');
+  els.authModalTitle.textContent = t(lang, 'accountTitle');
+  renderAccountButton();
 }
 
 function stopExamTimer() {
@@ -584,6 +675,87 @@ function closeStatsModal() {
   els.statsModal.setAttribute('aria-hidden', 'true');
 }
 
+function openAuthModal() {
+  ui.authError = '';
+  ui.authNotice = '';
+  renderAuthModalBody();
+  els.authModal.hidden = false;
+  els.authModal.setAttribute('aria-hidden', 'false');
+}
+
+function closeAuthModal() {
+  els.authModal.hidden = true;
+  els.authModal.setAttribute('aria-hidden', 'true');
+}
+
+function renderAuthModalBody() {
+  const lang = getLang();
+  const configured = isCloudConfigured(cloudConfig);
+
+  if (session?.user?.id) {
+    const syncClass = ui.syncState === 'ok' ? 'is-ok' : ui.syncState === 'error' ? 'is-error' : '';
+    const syncText =
+      ui.syncState === 'syncing'
+        ? t(lang, 'accountSyncing')
+        : ui.syncState === 'ok'
+          ? t(lang, 'accountSynced')
+          : ui.syncState === 'error'
+            ? t(lang, 'accountSyncError')
+            : '';
+
+    els.authModalBody.innerHTML = `
+      <div class="account-summary">
+        <div class="muted">${escapeText(t(lang, 'accountSignedInAs'))}</div>
+        <div class="account-email">${escapeText(session.user.email)}</div>
+        ${syncText ? `<div class="sync-status ${syncClass}">${escapeText(syncText)}</div>` : ''}
+        <div class="auth-actions">
+          <button type="button" class="primary-btn" id="syncNowBtn">${escapeText(t(lang, 'accountSyncNow'))}</button>
+          <button type="button" class="ghost-danger-btn" id="signOutBtn">${escapeText(t(lang, 'accountSignOut'))}</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const noticeHtml = !configured
+    ? `<div class="auth-notice">${escapeText(t(lang, 'accountNotConfigured'))}</div>`
+    : ui.authError
+      ? `<div class="auth-notice is-error">${escapeText(ui.authError)}</div>`
+      : ui.authNotice
+        ? `<div class="auth-notice is-ok">${escapeText(ui.authNotice)}</div>`
+        : '';
+
+  els.authModalBody.innerHTML = `
+    <div class="auth-tabs" role="tablist">
+      <button type="button" class="auth-tab ${ui.authTab === 'login' ? 'is-active' : ''}" data-auth-tab="login">
+        ${escapeText(t(lang, 'accountTabLogin'))}
+      </button>
+      <button type="button" class="auth-tab ${ui.authTab === 'register' ? 'is-active' : ''}" data-auth-tab="register">
+        ${escapeText(t(lang, 'accountTabRegister'))}
+      </button>
+    </div>
+    ${noticeHtml}
+    <form class="auth-form" id="authForm">
+      <div class="form-field">
+        <label for="authEmail">${escapeText(t(lang, 'accountEmail'))}</label>
+        <input id="authEmail" class="form-input" type="email" autocomplete="email" required placeholder="you@example.com" />
+      </div>
+      <div class="form-field">
+        <label for="authPassword">${escapeText(t(lang, 'accountPassword'))}</label>
+        <input id="authPassword" class="form-input" type="password" autocomplete="${ui.authTab === 'login' ? 'current-password' : 'new-password'}" minlength="6" required placeholder="${escapeText(t(lang, 'accountPasswordHint'))}" />
+      </div>
+      <div class="auth-actions">
+        <button type="submit" class="primary-btn" ${ui.authBusy || !configured ? 'disabled' : ''}>
+          ${escapeText(ui.authBusy ? t(lang, 'accountWorking') : ui.authTab === 'login' ? t(lang, 'accountLoginSubmit') : t(lang, 'accountRegisterSubmit'))}
+        </button>
+        <button type="button" class="secondary-btn" id="guestContinueBtn">
+          ${escapeText(t(lang, 'accountGuest'))}
+        </button>
+      </div>
+    </form>
+  `;
+}
+
 function resetAnswerState() {
   ui.selectedOption = null;
   ui.answered = false;
@@ -620,7 +792,7 @@ function finishExam() {
   const summary = summarizeExamResults(ui.examQuestions, ui.examAnswers);
   ui.examSummary = summary;
   progress = recordExamResult(progress, { score: summary.correct, total: summary.total });
-  saveState(progress, storage);
+  persistProgress();
   ui.mode = 'exam-result';
   resetAnswerState();
   render();
@@ -652,7 +824,7 @@ function selectAnswer(optionIndex) {
     isCorrect,
     xp: exercise.xp,
   });
-  saveState(progress, storage);
+  persistProgress();
 
   if (ui.mode === 'exam-run') {
     ui.examAnswers[ui.examIndex] = optionIndex;
@@ -832,7 +1004,7 @@ els.importInput.addEventListener('change', async (event) => {
       return;
     }
     progress = imported;
-    saveState(progress, storage);
+    persistProgress();
     render();
     openStatsModal();
     showToast(t(getLang(), 'importedToast'));
@@ -845,13 +1017,13 @@ els.importInput.addEventListener('change', async (event) => {
 
 els.langToggle.addEventListener('click', () => {
   progress = { ...progress, lang: getLang() === 'en' ? 'ru' : 'en' };
-  saveState(progress, storage);
+  persistProgress();
   render();
 });
 
 els.themeToggle.addEventListener('click', () => {
   progress = { ...progress, theme: progress.theme === 'dark' ? 'light' : 'dark' };
-  saveState(progress, storage);
+  persistProgress();
   applyTheme(progress.theme);
 });
 
@@ -861,7 +1033,7 @@ els.resetBtn.addEventListener('click', () => {
   const prevLang = getLang();
   const prevTheme = progress.theme;
   progress = { ...resetState(storage), lang: prevLang, theme: prevTheme };
-  saveState(progress, storage);
+  persistProgress();
   ui.mode = 'lesson';
   ui.lessonIndex = 0;
   ui.exerciseIndex = 0;
@@ -869,6 +1041,86 @@ els.resetBtn.addEventListener('click', () => {
   resetAnswerState();
   showToast(t(getLang(), 'resetToast'));
   render();
+});
+
+els.accountBtn.addEventListener('click', openAuthModal);
+els.closeAuthBtn.addEventListener('click', closeAuthModal);
+els.authModal.addEventListener('click', (event) => {
+  if (event.target === els.authModal) closeAuthModal();
+});
+
+els.authModalBody.addEventListener('click', async (event) => {
+  const tabBtn = event.target.closest('[data-auth-tab]');
+  if (tabBtn) {
+    ui.authTab = tabBtn.dataset.authTab;
+    ui.authError = '';
+    ui.authNotice = '';
+    renderAuthModalBody();
+    return;
+  }
+
+  if (event.target.closest('#guestContinueBtn')) {
+    closeAuthModal();
+    return;
+  }
+
+  if (event.target.closest('#syncNowBtn')) {
+    await syncFromCloudAndMerge();
+    return;
+  }
+
+  if (event.target.closest('#signOutBtn')) {
+    const token = session?.accessToken;
+    clearTimeout(syncTimerId);
+    session = null;
+    clearSession(storage);
+    ui.syncState = 'idle';
+    await signOut(cloudConfig, token);
+    renderAccountButton();
+    renderAuthModalBody();
+    showToast(t(getLang(), 'accountSignedOut'));
+  }
+});
+
+els.authModalBody.addEventListener('submit', async (event) => {
+  if (event.target.id !== 'authForm') return;
+  event.preventDefault();
+  if (ui.authBusy || !isCloudConfigured(cloudConfig)) return;
+
+  const email = els.authModalBody.querySelector('#authEmail')?.value?.trim() || '';
+  const password = els.authModalBody.querySelector('#authPassword')?.value || '';
+  ui.authBusy = true;
+  ui.authError = '';
+  ui.authNotice = '';
+  renderAuthModalBody();
+
+  try {
+    if (ui.authTab === 'register') {
+      const result = await signUp(cloudConfig, email, password);
+      if (result.session) {
+        session = result.session;
+        saveSession(session, storage);
+        await syncFromCloudAndMerge();
+        showToast(t(getLang(), 'accountWelcome'));
+        closeAuthModal();
+      } else {
+        ui.authNotice = t(getLang(), 'accountCheckEmail');
+        ui.authTab = 'login';
+      }
+    } else {
+      session = await signIn(cloudConfig, email, password);
+      saveSession(session, storage);
+      await syncFromCloudAndMerge();
+      showToast(t(getLang(), 'accountWelcome'));
+      closeAuthModal();
+    }
+  } catch (err) {
+    ui.authError = err?.message || 'Authentication failed.';
+  } finally {
+    ui.authBusy = false;
+    renderAccountButton();
+    if (!els.authModal.hidden) renderAuthModalBody();
+  }
 });
 
 els.menuToggle.addEventListener('click', () => {
@@ -886,11 +1138,15 @@ els.brandHome.addEventListener('click', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !els.authModal.hidden) {
+    closeAuthModal();
+    return;
+  }
   if (event.key === 'Escape' && !els.statsModal.hidden) {
     closeStatsModal();
     return;
   }
-  if (!els.statsModal.hidden) return;
+  if (!els.statsModal.hidden || !els.authModal.hidden) return;
   if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') return;
 
   if (ui.mode === 'practice' || ui.mode === 'review' || ui.mode === 'exam-run') {
@@ -903,3 +1159,6 @@ document.addEventListener('keydown', (event) => {
 });
 
 render();
+if (session && isCloudConfigured(cloudConfig)) {
+  syncFromCloudAndMerge();
+}

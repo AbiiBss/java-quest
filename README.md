@@ -55,6 +55,22 @@ npm test
 node --test
 ```
 
+## Cloud Accounts & Sync (Optional, Supabase)
+
+Java Quest works out of the box in guest mode using `localStorage`. To enable user accounts (email + password) and automatic cross-device sync on GitHub Pages with a free Supabase project:
+
+1. Create a free project at [supabase.com](https://supabase.com).
+2. Open **SQL Editor → New query**, paste the contents of `supabase/schema.sql`, and click **Run**.
+3. Open **Project Settings → API** and copy your **Project URL** and **anon / public key**.
+4. Paste them into `js/core/config.js`:
+   ```js
+   export const SUPABASE_URL = 'https://YOUR-PROJECT.supabase.co';
+   export const SUPABASE_ANON_KEY = 'YOUR_ANON_PUBLIC_KEY';
+   ```
+5. Commit and push to GitHub — users can now register, sign in, and restore progress on any device.
+
+> **Security note:** Only use the public `anon` key in `js/core/config.js`. Never put the `service_role` key in frontend code. Row Level Security (RLS) in `supabase/schema.sql` ensures each user can only read and update their own row.
+
 ## Deploy to GitHub Pages
 
 1. Push this repository to GitHub on the `main` branch.
